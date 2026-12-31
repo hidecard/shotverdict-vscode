@@ -12,7 +12,7 @@
 export type Severity = 'error' | 'warn' | 'info';
 
 /** Pinned CLI version for the npx fallback (v0.1.1): never @latest. */
-export const PINNED_CLI_VERSION = '1.7.0';
+export const PINNED_CLI_VERSION = '1.9.0';
 
 // ------------------------------------------------------------------
 // Secret redaction (v0.1.1): URLs with credentials/tokens must not
@@ -501,4 +501,50 @@ export function normalizeUrl(input: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+export interface DiagnosticEntry {
+  severity: Severity;
+  code: string;
+  message: string;
+  route: string;
+  selector: string;
+  occurrences: number;
+  renders: string[];
+}
+/**
+ * Problems-panel diagnostics (v0.1.2): dedupe the same
+ * check+selector+route across renders (phone/desktop x light/dark
+ * would otherwise flood Problems with 4 copies), keep worst
+ * severity + occurrence count + render labels. INCOMPLETE renders
+ * become error diagnostics — not checked is never clean.
+ */
+export function buildDiagnostics(evidence: Evidence | undefined): DiagnosticEntry[] {
+  if (!evidence) return [];
+  const map = new Map<string, DiagnosticEntry>();
+  for (const f of evidence.findings) {
+    if (f.baselined) continue;
+    const key = `${f.check}\n${f.route}\n${f.selector}`;
+    const label = renderLabel(f);
+    const existing = map.get(key);
+    if (existing) {
+      existing.occurrences += 1;
+      if (!existing.renders.includes(label)) existing.renders.push(label);
+      if (SEVERITY_ORDER[f.severity] < SEVERITY_ORDER[existing.severity]) existing.severity = f.severity;
+    } else {
+      map.set(key, {
+        severity: f.severity, code: f.check,
+        message: redactText(`${f.message} [${f.route} · ${f.selector}]${f.fixHint ? ` Fix: ${f.fixHint}` : ''}`),
+        route: f.route, selector: f.selector, occurrences: 1, renders: [label],
+      });
+    }
+  }
+  const out = [...map.values()].map((d) => ({
+    ...d,
+    message: d.occurrences > 1 ? `${d.message} (${d.occurrences} renders: ${d.renders.join('; ')})` : d.message,
+  }));
+  for (const r of evidence.incompleteRenders) {
+    out.push({ severity: 'error', code: 'incomplete', message: redactText(`INCOMPLETE — ${r.route} was not checked: ${r.reason}`), route: r.route, selector: 'document', occurrences: 1, renders: [] });
+  }
+  return out.sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.code.localeCompare(b.code) || a.route.localeCompare(b.route));
 }

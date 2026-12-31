@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import {
   buildCliArgs,
+  buildDiagnostics,
   Evidence,
   EvidenceFinding,
   extraArgsStartApp,
@@ -205,6 +206,31 @@ export function activate(context: vscode.ExtensionContext): void {
     statusBar.show();
   };
   context.subscriptions.push(statusBar);
+  // Problems panel (v0.1.2): deduped diagnostics anchored to
+  // evidence.json, refreshed with the tree; cleared when clean/gone.
+  const diagnostics = vscode.languages.createDiagnosticCollection('shotverdict');
+  context.subscriptions.push(diagnostics);
+  const updateDiagnostics = (): void => {
+    diagnostics.clear();
+    if (!provider.evidence || !provider.evidencePath) return;
+    const entries = buildDiagnostics(provider.evidence);
+    if (!entries.length) return;
+    diagnostics.set(
+      vscode.Uri.file(provider.evidencePath),
+      entries.map((e) => {
+        const d = new vscode.Diagnostic(
+          new vscode.Range(0, 0, 0, 1),
+          e.message,
+          e.severity === 'error' ? vscode.DiagnosticSeverity.Error
+            : e.severity === 'warn' ? vscode.DiagnosticSeverity.Warning
+            : vscode.DiagnosticSeverity.Information
+        );
+        d.source = 'ShotVerdict';
+        d.code = e.code;
+        return d;
+      })
+    );
+  };
   const tree = vscode.window.createTreeView(VIEW_ID, {
     treeDataProvider: provider,
     showCollapseAll: true,
@@ -219,6 +245,7 @@ export function activate(context: vscode.ExtensionContext): void {
       provider.evidence = undefined;
       tree.message = undefined;
       provider.refresh();
+      updateDiagnostics();
       return;
     }
     try {
@@ -238,6 +265,7 @@ export function activate(context: vscode.ExtensionContext): void {
       tree.message = undefined;
     }
     provider.refresh();
+    updateDiagnostics();
     updateStatusBar();
   };
 

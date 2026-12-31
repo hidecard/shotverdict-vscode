@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.2
+
+- **Problems panel diagnostics:** findings appear in VS Code
+  Problems (anchored to evidence.json), deduped across renders
+  with occurrence count + render labels, worst severity kept,
+  baselined findings skipped, INCOMPLETE renders as errors.
+  Cleared when evidence is clean or gone.
+- Pinned CLI fallback bumped to `shotverdict@1.9.0`
+  (Django + Rails adapters).
+
 ## 0.1.1
 
 - **Local binary preference + pinned npx:** Run on URL now prefers
