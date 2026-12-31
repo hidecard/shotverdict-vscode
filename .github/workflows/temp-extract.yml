@@ -1,0 +1,36 @@
+name: Temp extract v0.1.2
+on:
+  push:
+    branches: [release-v0.1.2]
+    paths: ['.github/workflows/temp-extract.yml']
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release-v0.1.2
+      - name: Overlay archive
+        run: |
+          set -eux
+          mkdir -p /tmp/src
+          tar -tzf shotverdict-vscode-012.tgz | head -100
+          tar -xzf shotverdict-vscode-012.tgz -C /tmp/src
+          SRC=/tmp/src
+          if [ ! -f "$SRC/package.json" ]; then d=$(find /tmp/src -maxdepth 3 -name package.json | head -1); SRC=$(dirname "$d"); fi
+          echo "SRC=$SRC"
+          ls -a "$SRC"
+          grep -m1 '"version"' "$SRC/package.json"
+          head -60 "$SRC/CHANGELOG.md" || true
+          rsync -a --exclude .git --exclude node_modules --exclude .github/workflows/temp-extract.yml --exclude shotverdict-vscode-012.tgz "$SRC"/ ./
+          rm -f shotverdict-vscode-012.tgz .github/workflows/temp-extract.yml
+          grep -m1 '"version": "0.1.2"' package.json
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m 'Release v0.1.2'
+          git push origin HEAD:release-v0.1.2
