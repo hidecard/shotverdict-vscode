@@ -9,7 +9,11 @@ and line-clipping for complex scripts, focus-visible, reduced-motion,
 console errors, and passive security checks (headers, SRI, cookies,
 mixed content…). Passive only — not a pentest. No cloud, no API key.
 
-**Problems panel (0.1.2):** findings also appear in VS Code Problems, deduped across renders; INCOMPLETE renders show as errors.
+**Problems panel + quick fixes (0.2.0):** findings appear in VS Code
+Problems, deduped across renders (INCOMPLETE renders as errors), and
+each diagnostic offers quick fixes from the evidence `suggestedFix`:
+apply the CSS to a workspace stylesheet, copy the fix, or open the
+report. Nothing is ever auto-applied — see below.
 
 ## What this extension does
 
@@ -27,6 +31,27 @@ mixed content…). Passive only — not a pentest. No cloud, no API key.
   CI runs show up too. INCOMPLETE renders are listed at the top.
   Click a finding for its detail: measured values, fix hint, and the
   machine-applicable `suggestedFix` (css/diff) when present.
+- **Quick fixes (Problems lightbulb / Findings right-click)** — from
+  each finding's `suggestedFix`:
+  - **Apply suggested CSS fix…** — pick a workspace stylesheet
+    (`.css/.scss/.less/.sass`; active editor and conventional globals
+    first, `node_modules`/report/build dirs excluded), then confirm
+    in a modal showing the exact CSS. The rule is appended at the end
+    of the file with a provenance comment, **unsaved** — review it,
+    undo with Ctrl+Z if wrong, save, and re-run to confirm. An exact
+    duplicate already in the file is not appended again, and targets
+    outside the workspace (symlinks included) are refused. If no
+    stylesheet exists you may create `shotverdict-fixes.css`, but
+    nothing imports it until you add the import yourself.
+  - **Copy suggested fix** — CSS, else diff, else the fix note, to
+    the clipboard. Diff/note-only fixes (e.g. security headers) are
+    copy-only, as is CSS that could load remote content or break out
+    of a stylesheet (`@import`, `url()`, `javascript:`, `</style>`,
+    unbalanced/oversize) — evidence can come from CI or a plugin, so
+    it is treated as untrusted.
+  - **Open report** — the annotated crop behind the finding.
+  Quick-fix actions carry a command only, never a pre-baked edit, so
+  VS Code cannot apply anything before you pick a file and confirm.
 - **ShotVerdict: Open Report** — opens `report.html` (annotated
   screenshot crops) in your browser.
 - **ShotVerdict: Open evidence.json** — the raw machine-readable
@@ -36,7 +61,7 @@ mixed content…). Passive only — not a pentest. No cloud, no API key.
   glance (renders + timing in the tooltip); click opens Findings.
 - **Local binary first, pinned npx fallback** — the workspace's
   `node_modules/.bin/shotverdict` wins when present; otherwise
-  `npx shotverdict@1.9.0` (pinned, never `@latest`).
+  `npx shotverdict@2.0.0` (pinned, never `@latest`).
 - **Secret redaction + workspace trust** — token/password URL
   parameters are `***` in the output channel, tree, finding
   detail and stored last URL. In Restricted Mode (untrusted
@@ -47,7 +72,7 @@ mixed content…). Passive only — not a pentest. No cloud, no API key.
 
 - Node.js on your PATH: by default the extension prefers the
   workspace-local `node_modules/.bin/shotverdict`; without one it
-  runs pinned `npx shotverdict@1.9.0 check <url>`, which downloads
+  runs pinned `npx shotverdict@2.0.0 check <url>`, which downloads
   that exact [shotverdict](https://www.npmjs.com/package/shotverdict)
   version on first use. Playwright's Chromium must be installed once:
   `npx playwright install chromium` (add `--with-deps` on Linux).
@@ -62,7 +87,7 @@ mixed content…). Passive only — not a pentest. No cloud, no API key.
 | `shotverdict.outputDir` | `shotverdict-report` | Report dir (relative to workspace root, or absolute) |
 | `shotverdict.command` | *(auto)* | Executable; empty = local binary, else pinned npx. Set a binary path, or `node` + argsPrefix for a local build |
 | `shotverdict.preferLocalBinary` | `true` | Prefer `node_modules/.bin/shotverdict` over npx |
-| `shotverdict.cliVersion` | `1.9.0` | Pinned version for the npx fallback |
+| `shotverdict.cliVersion` | `2.0.0` | Pinned version for the npx fallback |
 | `shotverdict.argsPrefix` | `[]` | Args before `check`, e.g. `["/path/to/shotverdict/dist/cli.js"]` |
 | `shotverdict.failOn` | `error` | `error` / `warn` / `never` (CLI `--fail-on`) |
 | `shotverdict.extraArgs` | `[]` | Extra CLI args, e.g. `["--expand", "40", "--reduced-motion"]` |
@@ -83,9 +108,12 @@ npm test          # compile + unit tests for the evidence logic
 Press F5 (Run Extension) to try it in an Extension Development Host.
 `npm run package` builds a `.vsix` with vsce.
 
-The evidence/tree logic lives in `src/evidence.ts` with no `vscode`
-import, so it is unit-tested with plain `node --test`; `src/extension.ts`
-is the thin VS Code shell (commands, tree provider, CLI spawn).
+The evidence/tree logic lives in `src/evidence.ts` and the quick-fix
+logic (which actions a finding gets, CSS safety, duplicate detection,
+stylesheet ranking, workspace boundary) in `src/fixes.ts`, both with
+no `vscode` import, so they are unit-tested with plain `node --test`;
+`src/extension.ts` is the thin VS Code shell (commands, tree and
+CodeAction providers, CLI spawn).
 
 ## Honest limits
 
@@ -93,8 +121,12 @@ is the thin VS Code shell (commands, tree provider, CLI spawn).
   First `npx` run downloads the package (and Playwright needs its
   Chromium installed once, see Requirements).
 - Findings are measured on the rendered page; the extension cannot
-  map a selector back to a source line, so there are no editor
-  squiggles — the report's annotated crops are the evidence.
+  map a selector back to a source line, so diagnostics anchor to
+  `evidence.json` and the report's annotated crops are the evidence.
+  An applied CSS fix is appended to the stylesheet you pick — the
+  rendered selector may not be the source rule that styles the
+  element, and later or more-specific rules can still win. It is a
+  starting point: re-running the check is the proof.
 - Security checks are passive (headers, cookie flags, rendered DOM),
   not a penetration test.
 

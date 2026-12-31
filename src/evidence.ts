@@ -11,8 +11,8 @@
 
 export type Severity = 'error' | 'warn' | 'info';
 
-/** Pinned CLI version for the npx fallback (v0.1.1): never @latest. */
-export const PINNED_CLI_VERSION = '1.9.0';
+/** Pinned CLI version for the npx fallback: never @latest. */
+export const PINNED_CLI_VERSION = '2.0.0';
 
 // ------------------------------------------------------------------
 // Secret redaction (v0.1.1): URLs with credentials/tokens must not
@@ -511,6 +511,9 @@ export interface DiagnosticEntry {
   selector: string;
   occurrences: number;
   renders: string[];
+  /** Fix payload for quick fixes (v0.2.0); absent for INCOMPLETE. */
+  fixHint?: string;
+  suggestedFix?: { css?: string; diff?: string; note?: string };
 }
 /**
  * Problems-panel diagnostics (v0.1.2): dedupe the same
@@ -531,11 +534,16 @@ export function buildDiagnostics(evidence: Evidence | undefined): DiagnosticEntr
       existing.occurrences += 1;
       if (!existing.renders.includes(label)) existing.renders.push(label);
       if (SEVERITY_ORDER[f.severity] < SEVERITY_ORDER[existing.severity]) existing.severity = f.severity;
+      // Prefer a deduped occurrence that carries applicable CSS.
+      if (f.suggestedFix?.css && !existing.suggestedFix?.css) existing.suggestedFix = f.suggestedFix;
+      else if (f.suggestedFix && !existing.suggestedFix) existing.suggestedFix = f.suggestedFix;
+      if (f.fixHint && !existing.fixHint) existing.fixHint = f.fixHint;
     } else {
       map.set(key, {
         severity: f.severity, code: f.check,
         message: redactText(`${f.message} [${f.route} · ${f.selector}]${f.fixHint ? ` Fix: ${f.fixHint}` : ''}`),
         route: f.route, selector: f.selector, occurrences: 1, renders: [label],
+        fixHint: f.fixHint || undefined, suggestedFix: f.suggestedFix,
       });
     }
   }

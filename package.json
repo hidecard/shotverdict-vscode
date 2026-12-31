@@ -7,7 +7,9 @@
     "onCommand:shotverdict.refreshFindings",
     "workspaceContains:**/shotverdict-report/evidence.json",
     "workspaceContains:shotverdict.config.json",
-    "workspaceContains:shotverdict.config.cjs"
+    "workspaceContains:shotverdict.config.cjs",
+    "onCommand:shotverdict.applySuggestedFix",
+    "onCommand:shotverdict.copySuggestedFix"
   ],
   "bugs": {
     "url": "https://github.com/hidecard/shotverdict/issues"
@@ -41,6 +43,18 @@
         "command": "shotverdict.refreshFindings",
         "icon": "$(refresh)",
         "title": "Refresh Findings"
+      },
+      {
+        "category": "ShotVerdict",
+        "command": "shotverdict.applySuggestedFix",
+        "icon": "$(wand)",
+        "title": "Apply Suggested CSS Fix\u2026"
+      },
+      {
+        "category": "ShotVerdict",
+        "command": "shotverdict.copySuggestedFix",
+        "icon": "$(copy)",
+        "title": "Copy Suggested Fix"
       }
     ],
     "configuration": {
@@ -92,7 +106,7 @@
           "type": "boolean"
         },
         "shotverdict.cliVersion": {
-          "default": "1.9.0",
+          "default": "2.0.0",
           "description": "Pinned shotverdict version for the npx fallback (npx shotverdict@<version>). Never @latest.",
           "type": "string"
         }
@@ -116,6 +130,33 @@
           "group": "navigation@3",
           "when": "view == shotverdict.findings"
         }
+      ],
+      "commandPalette": [
+        {
+          "command": "shotverdict.applySuggestedFix",
+          "when": "false"
+        },
+        {
+          "command": "shotverdict.copySuggestedFix",
+          "when": "false"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "shotverdict.applySuggestedFix",
+          "group": "inline@1",
+          "when": "view == shotverdict.findings && viewItem == shotverdictFindingCssFix"
+        },
+        {
+          "command": "shotverdict.copySuggestedFix",
+          "group": "inline@2",
+          "when": "view == shotverdict.findings && viewItem =~ /shotverdictFinding(Css)?Fix/"
+        },
+        {
+          "command": "shotverdict.openReport",
+          "group": "inline@3",
+          "when": "view == shotverdict.findings && viewItem =~ /shotverdictFinding/"
+        }
       ]
     },
     "views": {
@@ -138,7 +179,7 @@
       ]
     }
   },
-  "description": "Visual QA + passive web security QA for AI-built apps, inside VS Code: run ShotVerdict on a URL (workspace-local binary preferred, pinned npx fallback), browse findings grouped by route, status-bar PASS/FAIL/INCOMPLETE, open the annotated report. Secret URL parameters redacted; Restricted Mode asks before running. Phone + desktop, light + dark. Passive only \u2014 not a pentest. No cloud, no API key.",
+  "description": "Visual QA + passive web security QA for AI-built apps, inside VS Code: run ShotVerdict on a URL (workspace-local binary preferred, pinned npx fallback), browse findings grouped by route, Problems diagnostics with confirm-gated quick fixes from suggestedFix (apply CSS to a workspace stylesheet / copy fix / open report \u2014 never auto-applied), status-bar PASS/FAIL/INCOMPLETE, open the annotated report. Secret URL parameters redacted; Restricted Mode asks before running. Phone + desktop, light + dark. Passive only \u2014 not a pentest. No cloud, no API key.",
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/vscode": "^1.85.0",
@@ -158,7 +199,8 @@
     "playwright",
     "ai coding",
     "security headers",
-    "shotverdict"
+    "shotverdict",
+    "quick fix"
   ],
   "license": "MIT",
   "main": "./out/extension.js",
@@ -175,7 +217,7 @@
     "vscode:prepublish": "npm run compile",
     "watch": "tsc -watch -p ./"
   },
-  "version": "0.1.2",
+  "version": "0.2.0",
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",

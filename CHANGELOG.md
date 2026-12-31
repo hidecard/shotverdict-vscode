@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.0
+
+- **CodeActions / quick fixes from `suggestedFix`:** every ShotVerdict
+  Problems diagnostic (and Findings tree item, right-click) now
+  offers: **Apply suggested CSS fix…** (pick a workspace stylesheet —
+  active editor/globals first, `node_modules`/report/build dirs
+  excluded — then a modal confirmation showing the exact CSS; the
+  rule is appended with a provenance comment, unsaved and undoable,
+  duplicates refused, targets outside the workspace refused),
+  **Copy suggested fix** (css, else diff, else note), and **Open
+  report**. Actions carry a command only, never a pre-baked edit, so
+  nothing applies without you invoking the action and confirming.
+  Diff/note-only fixes and unsafe CSS (`@import`, `url()`,
+  `javascript:`, `</style>`, unbalanced/oversize) are copy-only —
+  evidence is treated as untrusted. INCOMPLETE diagnostics offer
+  Open report only.
+- Pinned CLI fallback bumped to `shotverdict@2.0.0`.
+
 ## 0.1.2
 
 - **Problems panel diagnostics:** findings appear in VS Code

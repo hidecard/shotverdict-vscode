@@ -75,14 +75,14 @@ test('renderLabel + findingMarkdown carry render, measured and fix', () => {
 });
 
 test('buildCliArgs: npx inserts PINNED package, custom command does not', () => {
-  assert.equal(PINNED_CLI_VERSION, '1.9.0');
+  assert.equal(PINNED_CLI_VERSION, '2.0.0');
   assert.deepEqual(
     buildCliArgs({ command: 'npx', url: 'http://localhost:3000', outputDir: 'shotverdict-report' }),
-    { command: 'npx', args: ['shotverdict@1.9.0', 'check', 'http://localhost:3000', '--out', 'shotverdict-report'] }
+    { command: 'npx', args: ['shotverdict@2.0.0', 'check', 'http://localhost:3000', '--out', 'shotverdict-report'] }
   );
   assert.deepEqual(
-    buildCliArgs({ command: 'npx', argsPrefix: ['shotverdict@1.9.0'], url: 'http://x', outputDir: 'out' }).args,
-    ['shotverdict@1.9.0', 'check', 'http://x', '--out', 'out'],
+    buildCliArgs({ command: 'npx', argsPrefix: ['shotverdict@2.0.0'], url: 'http://x', outputDir: 'out' }).args,
+    ['shotverdict@2.0.0', 'check', 'http://x', '--out', 'out'],
     'pinned spec from resolveCliCommand is not duplicated'
   );
   assert.deepEqual(
@@ -121,7 +121,7 @@ test('resolveCliCommand: configured > local binary > pinned npx', () => {
     'pinned-npx'
   );
   const npx = resolveCliCommand({ workspaceRoot: '/other', exists, joinPath });
-  assert.deepEqual([npx.command, npx.argsPrefix], ['npx', ['shotverdict@1.9.0']]);
+  assert.deepEqual([npx.command, npx.argsPrefix], ['npx', ['shotverdict@2.0.0']]);
   assert.deepEqual(
     resolveCliCommand({ cliVersion: '1.6.0', exists: () => false, joinPath }).argsPrefix,
     ['shotverdict@1.6.0']
@@ -186,5 +186,5 @@ test('buildDiagnostics: dedupe across renders, incomplete=error, baselined skipp
   assert.ok(diags.some((d) => d.code === 'incomplete' && d.severity === 'error'));
   assert.equal(diags[0].severity, 'error');
   assert.deepEqual(buildDiagnostics(undefined), []);
-  assert.equal(PINNED_CLI_VERSION, '1.9.0');
+  assert.equal(PINNED_CLI_VERSION, '2.0.0');
 });

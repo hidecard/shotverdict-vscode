@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import {
   buildCliArgs,
   buildDiagnostics,
+  DiagnosticEntry,
   Evidence,
   EvidenceFinding,
   extraArgsStartApp,
@@ -19,6 +20,18 @@ import {
   RouteGroup,
   statusBarState,
 } from './evidence';
+import {
+  appendCssInsertion,
+  applicableCss,
+  codeActionDescriptors,
+  cssAlreadyPresent,
+  cssPreview,
+  fixText,
+  FixPayload,
+  isPathInside,
+  isStylesheetPath,
+  rankStylesheetCandidates,
+} from './fixes';
 
 /**
  * ShotVerdict VS Code extension.
@@ -35,6 +48,12 @@ import {
  *   is the honest surface, not a webview copy).
  * - Clicking a finding opens its detail (measured values, fix hint,
  *   suggested fix) as a Markdown document.
+ * - Quick fixes (v0.2.0): Problems diagnostics (and Findings tree
+ *   items) offer CodeActions from evidence `suggestedFix` — apply
+ *   the CSS to a workspace stylesheet, copy the fix, or open the
+ *   report. Actions carry a command only, never a pre-baked edit:
+ *   applying still needs a target-file pick + modal confirmation,
+ *   appends unsaved (undoable), and never runs on its own.
  */
 
 const VIEW_ID = 'shotverdict.findings';
@@ -105,7 +124,11 @@ class FindingsProvider implements vscode.TreeDataProvider<Node> {
     item.iconPath = new vscode.ThemeIcon(
       finding.severity === 'error' ? 'error' : finding.severity === 'warn' ? 'warning' : 'info'
     );
-    item.contextValue = 'shotverdictFinding';
+    item.contextValue = applicableCss(finding.suggestedFix).ok
+      ? 'shotverdictFindingCssFix'
+      : fixText({ check: finding.check, selector: finding.selector, route: finding.route, fixHint: finding.fixHint, suggestedFix: finding.suggestedFix })
+        ? 'shotverdictFindingFix'
+        : 'shotverdictFinding';
     item.command = {
       command: 'shotverdict.showFinding',
       title: 'Show Finding',
@@ -210,10 +233,15 @@ export function activate(context: vscode.ExtensionContext): void {
   // evidence.json, refreshed with the tree; cleared when clean/gone.
   const diagnostics = vscode.languages.createDiagnosticCollection('shotverdict');
   context.subscriptions.push(diagnostics);
+  // Diagnostic -> fix payload, for the CodeAction provider (v0.2.0).
+  const diagnosticEntries = new WeakMap<vscode.Diagnostic, DiagnosticEntry>();
+  let lastDiagnosticEntries: DiagnosticEntry[] = [];
   const updateDiagnostics = (): void => {
     diagnostics.clear();
+    lastDiagnosticEntries = [];
     if (!provider.evidence || !provider.evidencePath) return;
     const entries = buildDiagnostics(provider.evidence);
+    lastDiagnosticEntries = entries;
     if (!entries.length) return;
     diagnostics.set(
       vscode.Uri.file(provider.evidencePath),
@@ -227,6 +255,7 @@ export function activate(context: vscode.ExtensionContext): void {
         );
         d.source = 'ShotVerdict';
         d.code = e.code;
+        diagnosticEntries.set(d, e);
         return d;
       })
     );
@@ -435,12 +464,257 @@ export function activate(context: vscode.ExtensionContext): void {
     await vscode.window.showTextDocument(doc, { preview: true });
   };
 
+
+  // ---- Quick fixes (v0.2.0) -------------------------------------
+  // A CodeAction/tree item hands us a FixPayload (or a tree Node, or
+  // a finding). Nothing here runs without the user invoking the
+  // action; applying additionally needs a file pick + modal confirm.
+  const toFixPayload = (arg: unknown): FixPayload | undefined => {
+    if (!arg || typeof arg !== 'object') return undefined;
+    const node = arg as { kind?: string; finding?: EvidenceFinding };
+    const raw = (node.kind === 'finding' && node.finding ? node.finding : arg) as Partial<FixPayload> & { check?: string };
+    if (typeof raw.check !== 'string') return undefined;
+    return {
+      check: raw.check,
+      selector: typeof raw.selector === 'string' ? raw.selector : 'document',
+      route: typeof raw.route === 'string' ? raw.route : '',
+      fixHint: typeof raw.fixHint === 'string' ? raw.fixHint : undefined,
+      suggestedFix:
+        raw.suggestedFix && typeof raw.suggestedFix === 'object' ? raw.suggestedFix : undefined,
+    };
+  };
+
+  const copySuggestedFix = async (arg: unknown): Promise<void> => {
+    const payload = toFixPayload(arg);
+    const text = payload ? fixText(payload) : undefined;
+    if (!payload || !text) {
+      void vscode.window.showWarningMessage(
+        'ShotVerdict: this finding has no suggested fix to copy. Open the report for the fix hint.'
+      );
+      return;
+    }
+    await vscode.env.clipboard.writeText(text);
+    void vscode.window.showInformationMessage(
+      `ShotVerdict: suggested fix for ${payload.check} copied — review before applying.`
+    );
+  };
+
+  const applySuggestedFix = async (arg: unknown): Promise<void> => {
+    const payload = toFixPayload(arg);
+    if (!payload) return;
+    const verdict = applicableCss(payload.suggestedFix);
+    if (!verdict.ok) {
+      const copy = 'Copy Fix Instead';
+      const choice = await vscode.window.showWarningMessage(
+        `ShotVerdict: this suggested fix is copy-only (${verdict.reason}). ` +
+          'It will not be written to a file automatically.',
+        copy
+      );
+      if (choice === copy) await copySuggestedFix(payload);
+      return;
+    }
+    const folders = vscode.workspace.workspaceFolders || [];
+    if (!folders.length) {
+      void vscode.window.showWarningMessage(
+        'ShotVerdict: open a workspace folder first — the fix is only applied to a file inside your workspace.'
+      );
+      return;
+    }
+
+    // 1. Pick the target stylesheet (active editor first, then
+    // conventional globals; generated/report dirs excluded).
+    const found = await vscode.workspace.findFiles(
+      '**/*.{css,scss,less,sass}',
+      '**/{node_modules,shotverdict-report,dist,build,out,.next,.nuxt,coverage,vendor}/**',
+      300
+    );
+    const activePath = vscode.window.activeTextEditor?.document.uri.fsPath;
+    const candidates = rankStylesheetCandidates(
+      found.map((uri) => uri.fsPath),
+      activePath && isStylesheetPath(activePath) ? activePath : undefined
+    );
+    type Pick = vscode.QuickPickItem & { fsPath?: string; browse?: boolean; create?: boolean };
+    const picks: Pick[] = candidates.map((fsPath) => ({
+      label: `$(file-code) ${vscode.workspace.asRelativePath(fsPath)}`,
+      description: fsPath === activePath ? 'active editor' : undefined,
+      fsPath,
+    }));
+    picks.push({ label: '$(folder-opened) Choose another stylesheet…', browse: true });
+    if (!candidates.length) {
+      picks.unshift({
+        label: '$(new-file) Create shotverdict-fixes.css in the workspace root',
+        description: 'you must import it yourself — nothing imports it for you',
+        create: true,
+      });
+    }
+    const picked = await vscode.window.showQuickPick(picks, {
+      title: `ShotVerdict: append ${payload.check} CSS fix to…`,
+      placeHolder: 'Stylesheet that should receive the suggested rule (appended at the end)',
+      matchOnDescription: true,
+    });
+    if (!picked) return;
+
+    let targetPath: string;
+    let createFile = false;
+    if (picked.browse) {
+      const chosen = await vscode.window.showOpenDialog({
+        canSelectFiles: true,
+        canSelectFolders: false,
+        canSelectMany: false,
+        filters: { Stylesheets: ['css', 'scss', 'less', 'sass'] },
+        title: 'Choose the stylesheet to append the ShotVerdict fix to',
+      });
+      if (!chosen?.length) return;
+      targetPath = chosen[0].fsPath;
+    } else if (picked.create) {
+      targetPath = path.join(folders[0].uri.fsPath, 'shotverdict-fixes.css');
+      createFile = !fs.existsSync(targetPath);
+    } else {
+      targetPath = picked.fsPath as string;
+    }
+
+    // 2. Workspace-boundary check (incl. symlinks): never write
+    // outside the workspace, whatever evidence or a dialog said.
+    const insideWorkspace = (candidate: string): boolean =>
+      folders.some((folder) => isPathInside(folder.uri.fsPath, candidate));
+    let realTarget = targetPath;
+    try {
+      realTarget = fs.realpathSync(targetPath);
+    } catch {
+      // New file: realpath the parent instead.
+      try {
+        realTarget = path.join(fs.realpathSync(path.dirname(targetPath)), path.basename(targetPath));
+      } catch { /* keep lexical path; boundary check below still applies */ }
+    }
+    if (!insideWorkspace(targetPath) || !insideWorkspace(realTarget)) {
+      void vscode.window.showErrorMessage(
+        `ShotVerdict: ${targetPath} is outside the workspace — fix not applied. Copy the fix instead if you meant that file.`
+      );
+      return;
+    }
+
+    const existingText = fs.existsSync(targetPath)
+      ? fs.readFileSync(targetPath, 'utf8')
+      : '';
+    if (cssAlreadyPresent(existingText, verdict.css)) {
+      const open = 'Open File';
+      const choice = await vscode.window.showInformationMessage(
+        `ShotVerdict: this exact rule is already in ${vscode.workspace.asRelativePath(targetPath)} — not appended again.`,
+        open
+      );
+      if (choice === open) {
+        const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(targetPath));
+        await vscode.window.showTextDocument(doc);
+      }
+      return;
+    }
+
+    // 3. Modal confirmation with the exact CSS. This is the gate:
+    // invoking the quick fix alone never writes anything.
+    const relative = vscode.workspace.asRelativePath(targetPath);
+    const confirm = await vscode.window.showWarningMessage(
+      `Append this suggested CSS to ${relative}?`,
+      {
+        modal: true,
+        detail:
+          `${payload.check} — ${payload.selector}${payload.route ? `\n${payload.route}` : ''}\n\n` +
+          `${cssPreview(verdict.css)}\n\n` +
+          (payload.suggestedFix?.note ? `${payload.suggestedFix.note}\n\n` : '') +
+          'Appended at the end of the file, unsaved (undo with Ctrl+Z). ' +
+          'The selector is the rendered element\'s — it may not be the source rule that styles it, ' +
+          'and later/more-specific rules can still win. Review, save, then re-run ShotVerdict to confirm.' +
+          (createFile ? '\n\nThis creates shotverdict-fixes.css; nothing imports it until you add the import.' : ''),
+      },
+      'Append CSS'
+    );
+    if (confirm !== 'Append CSS') return;
+
+    // 4. Apply as a normal editor edit: dirty buffer, undoable,
+    // not saved for you.
+    if (createFile) fs.writeFileSync(targetPath, '', 'utf8');
+    const document = await vscode.workspace.openTextDocument(vscode.Uri.file(targetPath));
+    const insertion = appendCssInsertion(document.getText(), payload);
+    if (!insertion) {
+      void vscode.window.showInformationMessage(
+        'ShotVerdict: rule already present (or no longer applicable) — nothing appended.'
+      );
+      return;
+    }
+    const edit = new vscode.WorkspaceEdit();
+    const end = document.lineAt(document.lineCount - 1).range.end;
+    edit.insert(document.uri, end, insertion);
+    const applied = await vscode.workspace.applyEdit(edit);
+    if (!applied) {
+      void vscode.window.showErrorMessage(
+        `ShotVerdict: VS Code refused the edit to ${relative} — nothing was changed.`
+      );
+      return;
+    }
+    await vscode.window.showTextDocument(document);
+    output.appendLine(
+      redactText(`Appended suggested CSS fix (${payload.check}, ${payload.selector}) to ${relative} (unsaved).`)
+    );
+    void vscode.window.showInformationMessage(
+      `ShotVerdict: CSS appended to ${relative} (unsaved). Review it, save, then re-run "ShotVerdict: Run on URL".`
+    );
+  };
+
+  // CodeActions on ShotVerdict Problems diagnostics. Command-only:
+  // deliberately no `action.edit`, so VS Code cannot apply anything
+  // before the picker + confirmation above have run.
+  const codeActionProvider: vscode.CodeActionProvider = {
+    provideCodeActions(_document, _range, context) {
+      const actions: vscode.CodeAction[] = [];
+      for (const diagnostic of context.diagnostics) {
+        if (diagnostic.source !== 'ShotVerdict') continue;
+        const entry =
+          diagnosticEntries.get(diagnostic) ||
+          lastDiagnosticEntries.find(
+            (e) => e.code === diagnostic.code && e.message === diagnostic.message
+          );
+        const payload: FixPayload | undefined =
+          entry && entry.code !== 'incomplete'
+            ? {
+                check: entry.code,
+                selector: entry.selector,
+                route: entry.route,
+                fixHint: entry.fixHint,
+                suggestedFix: entry.suggestedFix,
+              }
+            : undefined;
+        for (const descriptor of codeActionDescriptors(payload)) {
+          const action = new vscode.CodeAction(
+            descriptor.title,
+            vscode.CodeActionKind.QuickFix
+          );
+          action.diagnostics = [diagnostic];
+          action.isPreferred = descriptor.isPreferred;
+          action.command =
+            descriptor.kind === 'apply-css'
+              ? { command: 'shotverdict.applySuggestedFix', title: descriptor.title, arguments: [payload] }
+              : descriptor.kind === 'copy-fix'
+                ? { command: 'shotverdict.copySuggestedFix', title: descriptor.title, arguments: [payload] }
+                : { command: 'shotverdict.openReport', title: descriptor.title };
+          actions.push(action);
+        }
+      }
+      return actions;
+    },
+  };
+  context.subscriptions.push(
+    vscode.languages.registerCodeActionsProvider({ scheme: 'file' }, codeActionProvider, {
+      providedCodeActionKinds: [vscode.CodeActionKind.QuickFix],
+    })
+  );
+
   context.subscriptions.push(
     vscode.commands.registerCommand('shotverdict.runOnUrl', runOnUrl),
     vscode.commands.registerCommand('shotverdict.openReport', openReport),
     vscode.commands.registerCommand('shotverdict.openEvidence', openEvidence),
     vscode.commands.registerCommand('shotverdict.refreshFindings', loadEvidence),
-    vscode.commands.registerCommand('shotverdict.showFinding', showFinding)
+    vscode.commands.registerCommand('shotverdict.showFinding', showFinding),
+    vscode.commands.registerCommand('shotverdict.applySuggestedFix', applySuggestedFix),
+    vscode.commands.registerCommand('shotverdict.copySuggestedFix', copySuggestedFix)
   );
 
   updateStatusBar();
