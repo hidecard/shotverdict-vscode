@@ -1,0 +1,52 @@
+name: Extract release archive
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Overlay v0.2.0 archive, preserve release workflow and community files, test, commit
+        run: |
+          set -euo pipefail
+          test -f shotverdict-vscode-020.tgz
+          mkdir -p /tmp/extract /tmp/preserve
+          tar -tzf shotverdict-vscode-020.tgz | tee /tmp/archive-list.txt | head -n 200
+          tar -xzf shotverdict-vscode-020.tgz -C /tmp/extract
+          if [ ! -f /tmp/extract/package.json ]; then
+            d=$(find /tmp/extract -mindepth 1 -maxdepth 1 -type d | head -n 1)
+            test -n "$d"
+            test -f "$d/package.json"
+            mkdir -p /tmp/root
+            cp -a "$d"/. /tmp/root/
+            rm -rf /tmp/extract
+            mv /tmp/root /tmp/extract
+          fi
+          grep -q '"version": "0.2.0"' /tmp/extract/package.json
+          for p in .github/workflows/ci.yml .github/workflows/release.yml .github/workflows/publish.yml CONTRIBUTING.md CODE_OF_CONDUCT.md SECURITY.md SUPPORT.md LICENSE .github/ISSUE_TEMPLATE .github/PULL_REQUEST_TEMPLATE.md .github/dependabot.yml .github/FUNDING.yml; do
+            if [ -e "$p" ]; then
+              mkdir -p "/tmp/preserve/$(dirname "$p")"
+              cp -a "$p" "/tmp/preserve/$p"
+            fi
+          done
+          cp -a README.md /tmp/old-readme.md || true
+          rsync -a --exclude .git --exclude node_modules --exclude out /tmp/extract/ ./
+          if [ -d /tmp/preserve ]; then cp -a /tmp/preserve/. ./; fi
+          rm -f shotverdict-vscode-020.tgz .github/workflows/extract-release.yml
+          grep -q '"version": "0.2.0"' package.json
+          grep -n cliVersion package.json || true
+          if [ -f package-lock.json ]; then npm ci; else npm install; fi
+          npm test
+          rm -rf node_modules out *.vsix
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "release: v0.2.0" -m "Overlay shotverdict-vscode-020.tgz onto main, preserving release workflow and community/contributor files with no deletions. Tests passed in the extract workflow before commit."
+          git push origin HEAD:main
