@@ -6,12 +6,17 @@ import {
   buildCliArgs,
   Evidence,
   EvidenceFinding,
+  extraArgsStartApp,
   findingMarkdown,
   groupByRoute,
   normalizeUrl,
   parseEvidence,
+  redactText,
+  redactUrl,
   renderLabel,
+  resolveCliCommand,
   RouteGroup,
+  statusBarState,
 } from './evidence';
 
 /**
@@ -180,6 +185,26 @@ async function findEvidence(): Promise<string | undefined> {
 export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel('ShotVerdict');
   const provider = new FindingsProvider();
+  // Status bar (v0.1.1): PASS / errors / INCOMPLETE at a glance;
+  // click opens the Findings view.
+  const statusBar = vscode.window.createStatusBarItem(
+    vscode.StatusBarAlignment.Left,
+    90
+  );
+  statusBar.command = 'workbench.view.extension.shotverdict';
+  statusBar.name = 'ShotVerdict';
+  let running = false;
+  const updateStatusBar = (): void => {
+    const state = statusBarState(provider.evidence, running);
+    statusBar.text = state.text;
+    statusBar.tooltip = state.tooltip;
+    statusBar.backgroundColor =
+      state.kind === 'fail' || state.kind === 'incomplete'
+        ? new vscode.ThemeColor('statusBarItem.warningBackground')
+        : undefined;
+    statusBar.show();
+  };
+  context.subscriptions.push(statusBar);
   const tree = vscode.window.createTreeView(VIEW_ID, {
     treeDataProvider: provider,
     showCollapseAll: true,
@@ -203,6 +228,9 @@ export function activate(context: vscode.ExtensionContext): void {
         `${summary.errors} error(s) · ${summary.warnings} warning(s)` +
         (summary.incomplete ? ` · ${summary.incomplete} INCOMPLETE` : '') +
         ` — ${summary.renders} renders` +
+        (provider.evidence.timing
+          ? ` · ${(provider.evidence.timing.totalMs / 1000).toFixed(1)}s`
+          : '') +
         (provider.evidence.generatedAt ? ` · ${provider.evidence.generatedAt}` : '');
     } catch (err) {
       provider.evidence = undefined;
@@ -210,6 +238,7 @@ export function activate(context: vscode.ExtensionContext): void {
       tree.message = undefined;
     }
     provider.refresh();
+    updateStatusBar();
   };
 
   // Refresh when evidence.json changes (our run, CLI, or CI artifact).
@@ -232,25 +261,67 @@ export function activate(context: vscode.ExtensionContext): void {
     if (!input) return;
     const url = normalizeUrl(input);
     if (!url) return;
-    await context.workspaceState.update('shotverdict.lastUrl', url);
+    // Store only the redacted URL: a signed/token URL must not sit
+    // in workspace state. The real URL is used for this run only.
+    await context.workspaceState.update('shotverdict.lastUrl', redactUrl(url));
+
+    const extraArgs = config().get<string[]>('extraArgs') || [];
+    // Workspace trust (v0.1.1): running the CLI executes code from
+    // the workspace (local binary, JS config plugins, start
+    // command). In Restricted Mode, confirm explicitly first.
+    if (!vscode.workspace.isTrusted) {
+      const choice = await vscode.window.showWarningMessage(
+        'This workspace is not trusted (Restricted Mode). Running ShotVerdict executes the ' +
+          'shotverdict CLI and any shotverdict.config.cjs plugins / start command from this workspace. Run anyway?',
+        { modal: true },
+        'Run Anyway'
+      );
+      if (choice !== 'Run Anyway') return;
+    }
+    if (extraArgsStartApp(extraArgs)) {
+      const choice = await vscode.window.showWarningMessage(
+        'shotverdict.extraArgs contains --start: ShotVerdict will start your app with the ' +
+          'framework/config start command, check it, then stop it. Continue?',
+        { modal: true },
+        'Start and Check'
+      );
+      if (choice !== 'Start and Check') return;
+    }
 
     const dir = outputDir();
-    const { command, args } = buildCliArgs({
-      command: config().get<string>('command') || 'npx',
+    const cwd = workspaceRoot() || process.cwd();
+    // Local binary preference, then pinned npx (v0.1.1).
+    const resolved = resolveCliCommand({
+      configuredCommand: config().get<string>('command') || '',
       argsPrefix: config().get<string[]>('argsPrefix') || [],
+      workspaceRoot: workspaceRoot(),
+      preferLocalBinary: config().get<boolean>('preferLocalBinary'),
+      cliVersion: config().get<string>('cliVersion'),
+      platform: process.platform,
+      exists: (candidate) => fs.existsSync(candidate),
+      joinPath: (...parts) => path.join(...parts),
+    });
+    const { command, args } = buildCliArgs({
+      command: resolved.command,
+      argsPrefix: resolved.argsPrefix,
       url,
       outputDir: dir,
       failOn: config().get<string>('failOn') || 'error',
-      extraArgs: config().get<string[]>('extraArgs') || [],
+      extraArgs,
+      cliVersion: config().get<string>('cliVersion'),
     });
-    const cwd = workspaceRoot() || process.cwd();
     output.show(true);
-    output.appendLine(`$ ${command} ${args.join(' ')}  (cwd: ${cwd})`);
+    output.appendLine(`ShotVerdict CLI: ${resolved.detail}`);
+    output.appendLine(
+      redactText(`$ ${command} ${args.join(' ')}  (cwd: ${cwd})`)
+    );
 
+    running = true;
+    updateStatusBar();
     const exitCode = await vscode.window.withProgress(
       {
         location: vscode.ProgressLocation.Notification,
-        title: `ShotVerdict checking ${url}…`,
+        title: `ShotVerdict checking ${redactUrl(url)}…`,
         cancellable: true,
       },
       (_progress, token) =>
@@ -261,8 +332,12 @@ export function activate(context: vscode.ExtensionContext): void {
             { cwd, shell: false }
           );
           token.onCancellationRequested(() => child.kill());
-          child.stdout.on('data', (data: Buffer) => output.append(data.toString()));
-          child.stderr.on('data', (data: Buffer) => output.append(data.toString()));
+          child.stdout.on('data', (data: Buffer) =>
+            output.append(redactText(data.toString()))
+          );
+          child.stderr.on('data', (data: Buffer) =>
+            output.append(redactText(data.toString()))
+          );
           child.on('error', (err) => {
             output.appendLine(`Could not start "${command}": ${err.message}`);
             output.appendLine(
@@ -274,7 +349,9 @@ export function activate(context: vscode.ExtensionContext): void {
         })
     );
 
+    running = false;
     await loadEvidence();
+    updateStatusBar();
     await vscode.commands.executeCommand(`${VIEW_ID}.focus`);
     const summary = provider.evidence?.summary;
     if (exitCode === 0) {
@@ -338,6 +415,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('shotverdict.showFinding', showFinding)
   );
 
+  updateStatusBar();
   void loadEvidence();
 }
 

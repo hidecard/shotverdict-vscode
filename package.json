@@ -54,13 +54,13 @@
           "type": "array"
         },
         "shotverdict.command": {
-          "default": "npx",
-          "description": "Executable used to run ShotVerdict. \"npx\" runs the shotverdict npm package; set an absolute path to a shotverdict binary, or \"node\" with shotverdict.argsPrefix pointing at a local dist/cli.js.",
+          "default": "",
+          "description": "Executable used to run ShotVerdict. Empty (default) = prefer the workspace-local node_modules/.bin/shotverdict, else pinned npx shotverdict@<cliVersion>. Set an absolute binary path, or \"node\" with shotverdict.argsPrefix pointing at a local dist/cli.js.",
           "type": "string"
         },
         "shotverdict.extraArgs": {
           "default": [],
-          "description": "Extra CLI arguments appended to every run, e.g. [\"--expand\", \"40\", \"--reduced-motion\"]. A shotverdict.config.json/.cjs in the workspace is picked up by the CLI automatically (routes, scenarios, custom-check plugins).",
+          "description": "Extra CLI arguments appended to every run, e.g. [\"--expand\", \"40\", \"--workers\", \"2\"]. A shotverdict.config.json/.cjs in the workspace is picked up by the CLI automatically (routes, scenarios, framework, custom-check plugins). \"--start\" asks for confirmation before starting your app.",
           "items": {
             "type": "string"
           },
@@ -84,6 +84,16 @@
         "shotverdict.url": {
           "default": "http://localhost:3000",
           "description": "Default URL offered by \"ShotVerdict: Run on URL\" (the last URL you ran wins).",
+          "type": "string"
+        },
+        "shotverdict.preferLocalBinary": {
+          "default": true,
+          "description": "Prefer the workspace-local node_modules/.bin/shotverdict over npx (the version your project pinned).",
+          "type": "boolean"
+        },
+        "shotverdict.cliVersion": {
+          "default": "1.7.0",
+          "description": "Pinned shotverdict version for the npx fallback (npx shotverdict@<version>). Never @latest.",
           "type": "string"
         }
       },
@@ -128,7 +138,7 @@
       ]
     }
   },
-  "description": "Visual QA + passive web security QA for AI-built apps, inside VS Code: run ShotVerdict on a URL, browse findings grouped by route, open the annotated report. Phone + desktop, light + dark. Passive only \u2014 not a pentest. No cloud, no API key.",
+  "description": "Visual QA + passive web security QA for AI-built apps, inside VS Code: run ShotVerdict on a URL (workspace-local binary preferred, pinned npx fallback), browse findings grouped by route, status-bar PASS/FAIL/INCOMPLETE, open the annotated report. Secret URL parameters redacted; Restricted Mode asks before running. Phone + desktop, light + dark. Passive only \u2014 not a pentest. No cloud, no API key.",
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/vscode": "^1.85.0",
@@ -165,5 +175,16 @@
     "vscode:prepublish": "npm run compile",
     "watch": "tsc -watch -p ./"
   },
-  "version": "0.1.0"
+  "version": "0.1.1",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Findings tree/report viewing work in Restricted Mode. Running the CLI executes workspace code (local binary, shotverdict.config.cjs plugins, start command), so Run on URL asks for explicit confirmation, and command/extraArgs settings do not apply until the workspace is trusted.",
+      "restrictedConfigurations": [
+        "shotverdict.command",
+        "shotverdict.argsPrefix",
+        "shotverdict.extraArgs"
+      ]
+    }
+  }
 }

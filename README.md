@@ -30,13 +30,24 @@ mixed content…). Passive only — not a pentest. No cloud, no API key.
 - **ShotVerdict: Open evidence.json** — the raw machine-readable
   evidence, for agents and scripts.
 - **ShotVerdict: Refresh Findings** — re-read `evidence.json` now.
+- **Status bar** — PASS / error count / INCOMPLETE / running at a
+  glance (renders + timing in the tooltip); click opens Findings.
+- **Local binary first, pinned npx fallback** — the workspace's
+  `node_modules/.bin/shotverdict` wins when present; otherwise
+  `npx shotverdict@1.7.0` (pinned, never `@latest`).
+- **Secret redaction + workspace trust** — token/password URL
+  parameters are `***` in the output channel, tree, finding
+  detail and stored last URL. In Restricted Mode (untrusted
+  workspace), Run on URL asks before executing workspace code;
+  `--start` in extra args asks too.
 
 ## Requirements
 
-- Node.js on your PATH: by default the extension runs
-  `npx shotverdict check <url>`, which downloads the
-  [shotverdict](https://www.npmjs.com/package/shotverdict) package on
-  first use. Playwright's Chromium must be installed once:
+- Node.js on your PATH: by default the extension prefers the
+  workspace-local `node_modules/.bin/shotverdict`; without one it
+  runs pinned `npx shotverdict@1.7.0 check <url>`, which downloads
+  that exact [shotverdict](https://www.npmjs.com/package/shotverdict)
+  version on first use. Playwright's Chromium must be installed once:
   `npx playwright install chromium` (add `--with-deps` on Linux).
   `npx shotverdict doctor` tells you exactly what is missing.
 - A running app to check (dev server, preview build, or a live URL).
@@ -47,7 +58,9 @@ mixed content…). Passive only — not a pentest. No cloud, no API key.
 |---|---|---|
 | `shotverdict.url` | `http://localhost:3000` | URL offered by Run on URL |
 | `shotverdict.outputDir` | `shotverdict-report` | Report dir (relative to workspace root, or absolute) |
-| `shotverdict.command` | `npx` | Executable; set a `shotverdict` binary path, or `node` + argsPrefix for a local build |
+| `shotverdict.command` | *(auto)* | Executable; empty = local binary, else pinned npx. Set a binary path, or `node` + argsPrefix for a local build |
+| `shotverdict.preferLocalBinary` | `true` | Prefer `node_modules/.bin/shotverdict` over npx |
+| `shotverdict.cliVersion` | `1.7.0` | Pinned version for the npx fallback |
 | `shotverdict.argsPrefix` | `[]` | Args before `check`, e.g. `["/path/to/shotverdict/dist/cli.js"]` |
 | `shotverdict.failOn` | `error` | `error` / `warn` / `never` (CLI `--fail-on`) |
 | `shotverdict.extraArgs` | `[]` | Extra CLI args, e.g. `["--expand", "40", "--reduced-motion"]` |

@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import * as path from 'path';
 import {
+  PINNED_CLI_VERSION,
   buildCliArgs,
+  extraArgsStartApp,
   findingMarkdown,
   groupByRoute,
   normalizeUrl,
   parseEvidence,
+  redactText,
+  redactUrl,
   renderLabel,
+  resolveCliCommand,
+  statusBarState,
 } from '../out/evidence.js';
 
 const evidenceJson = JSON.stringify({
@@ -66,10 +73,16 @@ test('renderLabel + findingMarkdown carry render, measured and fix', () => {
   assert.match(findingMarkdown(pluginFinding, 'Placeholder copy'), /custom check, plugin/);
 });
 
-test('buildCliArgs: npx inserts package, custom command does not', () => {
+test('buildCliArgs: npx inserts PINNED package, custom command does not', () => {
+  assert.equal(PINNED_CLI_VERSION, '1.7.0');
   assert.deepEqual(
     buildCliArgs({ command: 'npx', url: 'http://localhost:3000', outputDir: 'shotverdict-report' }),
-    { command: 'npx', args: ['shotverdict', 'check', 'http://localhost:3000', '--out', 'shotverdict-report'] }
+    { command: 'npx', args: ['shotverdict@1.7.0', 'check', 'http://localhost:3000', '--out', 'shotverdict-report'] }
+  );
+  assert.deepEqual(
+    buildCliArgs({ command: 'npx', argsPrefix: ['shotverdict@1.7.0'], url: 'http://x', outputDir: 'out' }).args,
+    ['shotverdict@1.7.0', 'check', 'http://x', '--out', 'out'],
+    'pinned spec from resolveCliCommand is not duplicated'
   );
   assert.deepEqual(
     buildCliArgs({
@@ -89,4 +102,72 @@ test('normalizeUrl: bare host gets http://, garbage rejected', () => {
   assert.equal(normalizeUrl(' https://example.com/x '), 'https://example.com/x');
   assert.equal(normalizeUrl(''), undefined);
   assert.equal(normalizeUrl('http://'), undefined);
+});
+
+test('resolveCliCommand: configured > local binary > pinned npx', () => {
+  const joinPath = (...parts) => path.join(...parts);
+  const local = path.join('/ws', 'node_modules', '.bin', 'shotverdict');
+  const exists = (candidate) => candidate === local;
+  assert.equal(
+    resolveCliCommand({ configuredCommand: '/opt/sv', workspaceRoot: '/ws', exists, joinPath }).source,
+    'configured'
+  );
+  const localResolved = resolveCliCommand({ configuredCommand: '', workspaceRoot: '/ws', exists, joinPath });
+  assert.equal(localResolved.source, 'local-binary');
+  assert.equal(localResolved.command, local);
+  assert.equal(
+    resolveCliCommand({ workspaceRoot: '/ws', preferLocalBinary: false, exists, joinPath }).source,
+    'pinned-npx'
+  );
+  const npx = resolveCliCommand({ workspaceRoot: '/other', exists, joinPath });
+  assert.deepEqual([npx.command, npx.argsPrefix], ['npx', ['shotverdict@1.7.0']]);
+  assert.deepEqual(
+    resolveCliCommand({ cliVersion: '1.6.0', exists: () => false, joinPath }).argsPrefix,
+    ['shotverdict@1.6.0']
+  );
+  // Windows local binary name.
+  const win = resolveCliCommand({
+    workspaceRoot: 'C:\\ws', platform: 'win32', joinPath,
+    exists: (c) => c.endsWith('shotverdict.cmd'),
+  });
+  assert.equal(win.source, 'local-binary');
+});
+
+test('redaction: secret URL params/userinfo never reach UI surfaces', () => {
+  assert.equal(
+    redactUrl('https://user:pw@example.com/a?token=abc&page=2'),
+    'https://***:***@example.com/a?token=***&page=2'
+  );
+  assert.ok(!redactText('run https://h.test/?api_key=xyz now').includes('xyz'));
+  const evidence = parseEvidence(JSON.stringify({
+    schemaVersion: '1.0',
+    target: 'https://h.test/?token=leaked',
+    timing: { totalMs: 1234, workers: 2 },
+    summary: { routes: 1, renders: 1, errors: 0, warnings: 0, infos: 0, incomplete: 0, byCheck: {} },
+    renders: [{ route: 'https://h.test/?token=leaked', incomplete: 'blocked ?token=leaked' }],
+    findings: [{
+      id: 'f1', check: 'contrast', severity: 'error', selector: 'p',
+      message: 'see https://h.test/?token=leaked', measured: {}, fixHint: 'fix',
+      route: 'https://h.test/?token=leaked',
+      viewport: { name: 'phone', width: 390, height: 844 }, theme: 'light',
+    }],
+  }));
+  assert.equal(evidence.schemaVersion, '1.0');
+  assert.equal(evidence.timing.totalMs, 1234);
+  assert.ok(!JSON.stringify(evidence).includes('leaked'));
+  assert.ok(!findingMarkdown(evidence.findings[0]).includes('leaked'));
+});
+
+test('statusBarState: idle/running/pass/fail/incomplete', () => {
+  assert.equal(statusBarState(undefined, false).kind, 'idle');
+  assert.equal(statusBarState(undefined, true).kind, 'running');
+  const base = parseEvidence(evidenceJson);
+  assert.equal(statusBarState(base, false).kind, 'incomplete');
+  const clean = { ...base, summary: { ...base.summary, errors: 0, incomplete: 0 } };
+  assert.match(statusBarState(clean, false).text, /PASS/);
+  const failing = { ...base, summary: { ...base.summary, incomplete: 0 } };
+  assert.match(statusBarState(failing, false).text, /1 error/);
+  assert.equal(extraArgsStartApp(['--workers', '2', '--start']), true);
+  assert.equal(extraArgsStartApp(['--expand', '40']), false);
+  assert.equal(extraArgsStartApp(undefined), false);
 });
