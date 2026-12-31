@@ -1,0 +1,169 @@
+{
+  "activationEvents": [
+    "onView:shotverdict.findings",
+    "onCommand:shotverdict.runOnUrl",
+    "onCommand:shotverdict.openReport",
+    "onCommand:shotverdict.openEvidence",
+    "onCommand:shotverdict.refreshFindings",
+    "workspaceContains:**/shotverdict-report/evidence.json",
+    "workspaceContains:shotverdict.config.json",
+    "workspaceContains:shotverdict.config.cjs"
+  ],
+  "bugs": {
+    "url": "https://github.com/hidecard/shotverdict/issues"
+  },
+  "categories": [
+    "Testing",
+    "Linters"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "category": "ShotVerdict",
+        "command": "shotverdict.runOnUrl",
+        "icon": "$(play)",
+        "title": "Run on URL"
+      },
+      {
+        "category": "ShotVerdict",
+        "command": "shotverdict.openReport",
+        "icon": "$(open-preview)",
+        "title": "Open Report"
+      },
+      {
+        "category": "ShotVerdict",
+        "command": "shotverdict.openEvidence",
+        "icon": "$(json)",
+        "title": "Open evidence.json"
+      },
+      {
+        "category": "ShotVerdict",
+        "command": "shotverdict.refreshFindings",
+        "icon": "$(refresh)",
+        "title": "Refresh Findings"
+      }
+    ],
+    "configuration": {
+      "properties": {
+        "shotverdict.argsPrefix": {
+          "default": [],
+          "description": "Arguments inserted before \"check\", e.g. [\"/path/to/shotverdict/dist/cli.js\"] when shotverdict.command is \"node\".",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shotverdict.command": {
+          "default": "npx",
+          "description": "Executable used to run ShotVerdict. \"npx\" runs the shotverdict npm package; set an absolute path to a shotverdict binary, or \"node\" with shotverdict.argsPrefix pointing at a local dist/cli.js.",
+          "type": "string"
+        },
+        "shotverdict.extraArgs": {
+          "default": [],
+          "description": "Extra CLI arguments appended to every run, e.g. [\"--expand\", \"40\", \"--reduced-motion\"]. A shotverdict.config.json/.cjs in the workspace is picked up by the CLI automatically (routes, scenarios, custom-check plugins).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "shotverdict.failOn": {
+          "default": "error",
+          "description": "Lowest severity that makes the run report failure (CLI --fail-on).",
+          "enum": [
+            "error",
+            "warn",
+            "never"
+          ],
+          "type": "string"
+        },
+        "shotverdict.outputDir": {
+          "default": "shotverdict-report",
+          "description": "Report directory for report.html / evidence.json / screenshots, relative to the workspace root (or absolute).",
+          "type": "string"
+        },
+        "shotverdict.url": {
+          "default": "http://localhost:3000",
+          "description": "Default URL offered by \"ShotVerdict: Run on URL\" (the last URL you ran wins).",
+          "type": "string"
+        }
+      },
+      "title": "ShotVerdict"
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "shotverdict.runOnUrl",
+          "group": "navigation@1",
+          "when": "view == shotverdict.findings"
+        },
+        {
+          "command": "shotverdict.openReport",
+          "group": "navigation@2",
+          "when": "view == shotverdict.findings"
+        },
+        {
+          "command": "shotverdict.refreshFindings",
+          "group": "navigation@3",
+          "when": "view == shotverdict.findings"
+        }
+      ]
+    },
+    "views": {
+      "shotverdict": [
+        {
+          "contextualTitle": "ShotVerdict Findings",
+          "icon": "media/icon.svg",
+          "id": "shotverdict.findings",
+          "name": "Findings"
+        }
+      ]
+    },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "icon": "media/icon.svg",
+          "id": "shotverdict",
+          "title": "ShotVerdict"
+        }
+      ]
+    }
+  },
+  "description": "Visual QA + passive web security QA for AI-built apps, inside VS Code: run ShotVerdict on a URL, browse findings grouped by route, open the annotated report. Phone + desktop, light + dark. Passive only \u2014 not a pentest. No cloud, no API key.",
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.9.3"
+  },
+  "displayName": "ShotVerdict",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "homepage": "https://github.com/hidecard/shotverdict#readme",
+  "icon": "media/icon.png",
+  "keywords": [
+    "visual testing",
+    "responsive",
+    "accessibility",
+    "playwright",
+    "ai coding",
+    "security headers",
+    "shotverdict"
+  ],
+  "license": "MIT",
+  "main": "./out/extension.js",
+  "name": "shotverdict",
+  "publisher": "ArkarYan",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/hidecard/shotverdict-vscode.git"
+  },
+  "scripts": {
+    "compile": "tsc -p ./",
+    "package": "vsce package",
+    "test": "npm run compile && node --test \"test/*.test.mjs\"",
+    "vscode:prepublish": "npm run compile",
+    "watch": "tsc -watch -p ./"
+  },
+  "version": "0.1.0"
+}
