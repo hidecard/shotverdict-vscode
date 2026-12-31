@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.1
+
+- **Local binary preference + pinned npx:** Run on URL now prefers
+  the workspace-local `node_modules/.bin/shotverdict`
+  (`shotverdict.preferLocalBinary`, default on), else runs
+  **pinned** `npx shotverdict@1.7.0` (`shotverdict.cliVersion`) —
+  never an unpinned `@latest` download. `shotverdict.command`
+  default is now empty (= auto); an explicit command still wins.
+  The output channel names the resolved source.
+- **Secret redaction:** URL userinfo and sensitive query
+  parameters (token/api_key/secret/password/…) are `***` in the
+  output channel, progress title, Findings tree, finding detail,
+  and the stored last URL (the real URL is used for the run only).
+  Older evidence files are redacted on read too.
+- **Workspace-trust confirm:** in Restricted Mode, Run on URL asks
+  for explicit confirmation before executing workspace code (local
+  binary, `shotverdict.config.cjs` plugins, start command);
+  `command`/`argsPrefix`/`extraArgs` are restricted
+  configurations. `--start` in `extraArgs` also confirms.
+- **Status bar:** PASS / error count / INCOMPLETE / running at a
+  glance with renders + timing tooltip; click opens Findings.
+  Tree header shows the timing summary; evidence
+  `schemaVersion`/`timing` (CLI v1.7.0) are read when present.
+
 ## 0.1.0
 
 - First release: "ShotVerdict: Run on URL" (runs the shotverdict CLI

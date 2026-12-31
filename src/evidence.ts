@@ -11,6 +11,72 @@
 
 export type Severity = 'error' | 'warn' | 'info';
 
+/** Pinned CLI version for the npx fallback (v0.1.1): never @latest. */
+export const PINNED_CLI_VERSION = '1.7.0';
+
+// ------------------------------------------------------------------
+// Secret redaction (v0.1.1): URLs with credentials/tokens must not
+// reach the output channel, status bar, tree, or stored state.
+// Mirrors the CLI's redact.ts (evidence is already redacted there;
+// this covers user-typed URLs and older evidence files).
+// ------------------------------------------------------------------
+
+const SENSITIVE_PARAMS = new Set([
+  'token', 'accesstoken', 'refreshtoken', 'idtoken', 'authtoken', 'apikey',
+  'key', 'secret', 'clientsecret', 'password', 'passwd', 'pwd', 'auth',
+  'authorization', 'session', 'sessionid', 'sid', 'signature', 'sig',
+  'xamzsignature', 'code', 'otp', 'privatekey', 'credential', 'jwt',
+]);
+
+export function isSensitiveParam(key: string): boolean {
+  const normalized = key.toLowerCase().replace(/[-_]/g, '');
+  return (
+    SENSITIVE_PARAMS.has(normalized) ||
+    /(token|secret|password|passwd|apikey|privatekey|signature)$/.test(normalized)
+  );
+}
+
+export function redactUrl(input: string): string {
+  let url: URL;
+  try {
+    url = new URL(input);
+  } catch {
+    return redactText(input);
+  }
+  if (url.username) url.username = '***';
+  if (url.password) url.password = '***';
+  for (const key of [...url.searchParams.keys()]) {
+    if (isSensitiveParam(key)) url.searchParams.set(key, '***');
+  }
+  if (url.hash.length > 1 && url.hash.includes('=')) {
+    const fragment = new URLSearchParams(url.hash.slice(1));
+    let changed = false;
+    for (const key of [...fragment.keys()]) {
+      if (isSensitiveParam(key)) {
+        fragment.set(key, '***');
+        changed = true;
+      }
+    }
+    if (changed) url.hash = fragment.toString();
+  }
+  return url.toString().replace(/%2A%2A%2A/gi, '***');
+}
+
+export function redactText(text: string): string {
+  return text
+    .replace(/https?:\/\/[^\s<>"'`]+/gi, (match) => {
+      const trailing = match.match(/[),.;\]]+$/)?.[0] || '';
+      const core = trailing ? match.slice(0, -trailing.length) : match;
+      return redactUrl(core) + trailing;
+    })
+    .replace(/\b(authorization\s*:\s*(?:bearer|basic)\s+)[^\s"']+/gi, '$1***')
+    .replace(
+      /(["']?(?:[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[-_]?key|signature))["']?\s*[:=]\s*["']?)([^\s"',&}]+)/gi,
+      (match, prefix: string, value: string) =>
+        value === '***' ? match : `${prefix}***`
+    );
+}
+
 export interface EvidenceFinding {
   id: string;
   check: string;
@@ -49,6 +115,10 @@ export interface EvidenceSummary {
 export interface Evidence {
   tool?: string;
   version?: string;
+  /** Evidence contract version (CLI v1.7.0+ writes "1.0"). */
+  schemaVersion?: string;
+  /** Timing summary total/workers, when the CLI recorded it. */
+  timing?: { totalMs: number; workers?: number };
   generatedAt?: string;
   target?: string;
   plugins?: Array<{ name: string; label?: string; description?: string }>;
@@ -94,10 +164,10 @@ export function parseEvidence(text: string): Evidence {
         check: typeof raw.check === 'string' ? raw.check : 'unknown-check',
         severity: asSeverity(raw.severity),
         selector: typeof raw.selector === 'string' ? raw.selector : 'document',
-        message: typeof raw.message === 'string' ? raw.message : '',
+        message: typeof raw.message === 'string' ? redactText(raw.message) : '',
         measured,
-        fixHint: typeof raw.fixHint === 'string' ? raw.fixHint : '',
-        route: typeof raw.route === 'string' ? raw.route : '',
+        fixHint: typeof raw.fixHint === 'string' ? redactText(raw.fixHint) : '',
+        route: typeof raw.route === 'string' ? redactText(raw.route) : '',
         routeName: typeof raw.routeName === 'string' ? raw.routeName : undefined,
         viewport: {
           name: typeof viewport.name === 'string' ? viewport.name : 'viewport',
@@ -129,11 +199,20 @@ export function parseEvidence(text: string): Evidence {
   const num = (value: unknown, fallback: number) =>
     typeof value === 'number' && Number.isFinite(value) ? value : fallback;
   const renders = Array.isArray(parsed.renders) ? parsed.renders.filter(isRecord) : [];
+  const timingRaw = isRecord(parsed.timing) ? parsed.timing : undefined;
   return {
     tool: typeof parsed.tool === 'string' ? parsed.tool : undefined,
     version: typeof parsed.version === 'string' ? parsed.version : undefined,
+    schemaVersion: typeof parsed.schemaVersion === 'string' ? parsed.schemaVersion : undefined,
+    timing:
+      timingRaw && typeof timingRaw.totalMs === 'number'
+        ? {
+            totalMs: timingRaw.totalMs,
+            workers: typeof timingRaw.workers === 'number' ? timingRaw.workers : undefined,
+          }
+        : undefined,
     generatedAt: typeof parsed.generatedAt === 'string' ? parsed.generatedAt : undefined,
-    target: typeof parsed.target === 'string' ? parsed.target : undefined,
+    target: typeof parsed.target === 'string' ? redactText(parsed.target) : undefined,
     plugins: Array.isArray(parsed.plugins)
       ? parsed.plugins.filter(isRecord).map((p) => ({
           name: String(p.name || ''),
@@ -159,7 +238,10 @@ export function parseEvidence(text: string): Evidence {
     findings,
     incompleteRenders: renders
       .filter((r) => typeof r.incomplete === 'string' && r.incomplete)
-      .map((r) => ({ route: String(r.route || ''), reason: String(r.incomplete) })),
+      .map((r) => ({
+        route: redactText(String(r.route || '')),
+        reason: redactText(String(r.incomplete)),
+      })),
   };
 }
 
@@ -255,15 +337,78 @@ export function findingMarkdown(finding: EvidenceFinding, label?: string): strin
   if (finding.screenshot) {
     lines.push(`Screenshot crop: \`${finding.screenshot}\` (in the report directory).`, '');
   }
-  return lines.join('\n');
+  return redactText(lines.join('\n'));
+}
+
+export interface ResolvedCli {
+  command: string;
+  argsPrefix: string[];
+  /** Where the command came from, for the output channel. */
+  source: 'configured' | 'local-binary' | 'pinned-npx';
+  detail: string;
 }
 
 /**
- * CLI invocation for "Run on URL". `command` is the configured
- * executable (default "npx"); when it is npx the package name is
- * inserted, otherwise the command is assumed to be shotverdict
- * itself (e.g. a local build: node /path/to/dist/cli.js via
- * command "node" + argsPrefix ["/path/to/dist/cli.js"]).
+ * Decide how to run the CLI (v0.1.1), in preference order:
+ * 1. an explicitly configured `shotverdict.command` (not "npx"/""),
+ * 2. the workspace-local binary `node_modules/.bin/shotverdict`
+ *    (when `preferLocalBinary`, default true) — the version the
+ *    project itself pinned,
+ * 3. pinned npx: `npx shotverdict@<cliVersion>` (default
+ *    PINNED_CLI_VERSION) — never an unpinned @latest download.
+ * `exists` is injected so this stays unit-testable without fs.
+ */
+export function resolveCliCommand(options: {
+  configuredCommand?: string;
+  argsPrefix?: string[];
+  workspaceRoot?: string;
+  preferLocalBinary?: boolean;
+  cliVersion?: string;
+  platform?: string;
+  exists: (candidate: string) => boolean;
+  joinPath: (...parts: string[]) => string;
+}): ResolvedCli {
+  const configured = (options.configuredCommand || '').trim();
+  if (configured && configured !== 'npx') {
+    return {
+      command: configured,
+      argsPrefix: options.argsPrefix || [],
+      source: 'configured',
+      detail: `configured command "${configured}"`,
+    };
+  }
+  if (options.preferLocalBinary !== false && options.workspaceRoot) {
+    const binName =
+      (options.platform || '') === 'win32' ? 'shotverdict.cmd' : 'shotverdict';
+    const local = options.joinPath(
+      options.workspaceRoot,
+      'node_modules',
+      '.bin',
+      binName
+    );
+    if (options.exists(local)) {
+      return {
+        command: local,
+        argsPrefix: [],
+        source: 'local-binary',
+        detail: `workspace-local binary ${local}`,
+      };
+    }
+  }
+  const version = (options.cliVersion || PINNED_CLI_VERSION).trim() || PINNED_CLI_VERSION;
+  return {
+    command: 'npx',
+    argsPrefix: [`shotverdict@${version}`],
+    source: 'pinned-npx',
+    detail: `pinned npx shotverdict@${version}`,
+  };
+}
+
+/**
+ * CLI invocation for "Run on URL". When the command is npx and no
+ * package spec is in argsPrefix, the pinned package
+ * `shotverdict@<cliVersion>` is inserted; a local/configured binary
+ * is invoked directly.
  */
 export function buildCliArgs(options: {
   command: string;
@@ -272,16 +417,77 @@ export function buildCliArgs(options: {
   outputDir: string;
   failOn?: string;
   extraArgs?: string[];
+  cliVersion?: string;
 }): { command: string; args: string[] } {
   const args: string[] = [...(options.argsPrefix || [])];
   const base = options.command.split(/[\\/]/).pop()?.toLowerCase() || '';
-  if (base === 'npx' || base === 'npx.cmd') args.push('shotverdict');
+  if ((base === 'npx' || base === 'npx.cmd') && !args.some((a) => a.startsWith('shotverdict'))) {
+    const version = (options.cliVersion || PINNED_CLI_VERSION).trim() || PINNED_CLI_VERSION;
+    args.push(`shotverdict@${version}`);
+  }
   args.push('check', options.url, '--out', options.outputDir);
   if (options.failOn && options.failOn !== 'error') {
     args.push('--fail-on', options.failOn);
   }
   if (options.extraArgs) args.push(...options.extraArgs);
   return { command: options.command, args };
+}
+
+export type StatusKind = 'idle' | 'running' | 'pass' | 'fail' | 'incomplete';
+
+/** Status-bar text/tooltip for the current evidence (v0.1.1). */
+export function statusBarState(
+  evidence: Evidence | undefined,
+  running: boolean
+): { kind: StatusKind; text: string; tooltip: string } {
+  if (running) {
+    return {
+      kind: 'running',
+      text: '$(sync~spin) ShotVerdict…',
+      tooltip: 'ShotVerdict is checking…',
+    };
+  }
+  if (!evidence) {
+    return {
+      kind: 'idle',
+      text: '$(checklist) ShotVerdict',
+      tooltip: 'ShotVerdict: no evidence yet — run "ShotVerdict: Run on URL"',
+    };
+  }
+  const { summary } = evidence;
+  const timing = evidence.timing
+    ? ` · ${(evidence.timing.totalMs / 1000).toFixed(1)}s`
+    : '';
+  if (summary.incomplete > 0) {
+    return {
+      kind: 'incomplete',
+      text: `$(warning) ShotVerdict INCOMPLETE ${summary.incomplete}`,
+      tooltip:
+        `ShotVerdict: ${summary.incomplete} render(s) INCOMPLETE (not checked, not clean) · ` +
+        `${summary.errors} error(s), ${summary.warnings} warning(s), ${summary.renders} renders${timing}`,
+    };
+  }
+  if (summary.errors > 0) {
+    return {
+      kind: 'fail',
+      text: `$(error) ShotVerdict ${summary.errors} error${summary.errors === 1 ? '' : 's'}`,
+      tooltip:
+        `ShotVerdict: ${summary.errors} error(s), ${summary.warnings} warning(s) · ` +
+        `${summary.renders} renders, ${summary.routes} route(s)${timing}`,
+    };
+  }
+  return {
+    kind: 'pass',
+    text: '$(pass) ShotVerdict PASS',
+    tooltip:
+      `ShotVerdict: PASS — ${summary.renders} renders, ${summary.routes} route(s), ` +
+      `${summary.warnings} warning(s)${timing}`,
+  };
+}
+
+/** True when extra args would start the app (--start): needs confirm. */
+export function extraArgsStartApp(extraArgs: string[] | undefined): boolean {
+  return Boolean(extraArgs?.includes('--start'));
 }
 
 /** Normalise a user-typed URL: "localhost:3000" -> "http://localhost:3000". */
