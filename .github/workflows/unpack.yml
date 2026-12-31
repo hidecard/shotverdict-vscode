@@ -1,0 +1,39 @@
+name: unpack
+on:
+  push:
+    branches: [release-0.1.1]
+    paths: [.github/workflows/unpack.yml]
+permissions:
+  contents: write
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: release-0.1.1
+      - name: Unpack 0.1.1 preserving existing workflows
+        run: |
+          set -eux
+          mkdir -p /tmp/pkg /tmp/keep
+          if [ -d .github/workflows ]; then cp -a .github/workflows/. /tmp/keep/ || true; fi
+          rm -f /tmp/keep/unpack.yml
+          tar -xzf shotverdict-vscode-011.tgz -C /tmp/pkg
+          ls -la /tmp/pkg
+          SRC=/tmp/pkg
+          if [ ! -f "$SRC/package.json" ]; then
+            for d in /tmp/pkg/*/; do if [ -f "${d}package.json" ]; then SRC="${d%/}"; fi; done
+          fi
+          echo "SRC=$SRC"
+          ls -la "$SRC"
+          grep -E '"version"' "$SRC/package.json" | head -1
+          rsync -a --exclude .git --exclude node_modules --exclude shotverdict-vscode-011.tgz --exclude '*.vsix' "$SRC"/ ./
+          if [ -n "$(ls -A /tmp/keep 2>/dev/null)" ]; then mkdir -p .github/workflows; cp -a /tmp/keep/. .github/workflows/; fi
+          rm -f shotverdict-vscode-011.tgz .github/workflows/unpack.yml
+          grep -E '"version"' package.json | head -1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git commit -m "release: 0.1.1" || echo "nothing to commit"
+          git push origin HEAD:release-0.1.1
