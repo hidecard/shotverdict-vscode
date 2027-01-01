@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- Pinned CLI fallback bumped to `shotverdict@3.0.0` (was 2.7.0):
+  the npx fallback now includes the Arabic/Devanagari and
+  Ethiopic/Bengali clean fixtures with Bengali tofu/line-clipping
+  coverage, Django/Rails and Laravel/Next.js form-state recipes,
+  monorepo changed-only route mapping, Tamil/Sinhala
+  tofu/line-clipping coverage (10 complex scripts), SvelteKit/Nuxt
+  form recipes, and the multi-page EN/MM docs. 28 checks unchanged.
+  Workspace-local binary preference unchanged; still never
+  `@latest`.
+
 ## 0.3.0
 
 - Pinned CLI fallback bumped to `shotverdict@2.7.0` (was 2.0.0):
