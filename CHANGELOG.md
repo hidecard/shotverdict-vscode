@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0
+
+- Pinned CLI fallback bumped to `shotverdict@2.7.0` (was 2.0.0):
+  the npx fallback now includes the font-scale sweep
+  (130/150/200 + 100%-vs-200% compare), the long-unbroken-string
+  check (28 checks total), live dogfood, and the SvelteKit, Nuxt,
+  Astro, Remix, SolidStart, Qwik, Angular, Ember and Phoenix
+  framework adapters. Workspace-local binary preference unchanged;
+  still never `@latest`.
+
 ## 0.2.0
 
 - **CodeActions / quick fixes from `suggestedFix`:** every ShotVerdict

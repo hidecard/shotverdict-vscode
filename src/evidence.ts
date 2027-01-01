@@ -12,7 +12,7 @@
 export type Severity = 'error' | 'warn' | 'info';
 
 /** Pinned CLI version for the npx fallback: never @latest. */
-export const PINNED_CLI_VERSION = '2.0.0';
+export const PINNED_CLI_VERSION = '2.7.0';
 
 // ------------------------------------------------------------------
 // Secret redaction (v0.1.1): URLs with credentials/tokens must not
