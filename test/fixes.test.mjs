@@ -172,11 +172,11 @@ test('extension shell: CodeActions are command-only, apply is confirm-gated (v0.
   assert.match(source, /isPathInside/, 'apply must check the workspace boundary');
   assert.ok(!/document\.save\(\)/.test(source), 'apply must not save for the user');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.equal(pkg.version, '0.3.0');
+  assert.equal(pkg.version, '0.4.0');
   assert.equal(
     pkg.contributes.configuration.properties['shotverdict.cliVersion'].default,
-    '2.7.0',
-    'pinned CLI 2.7.0'
+    '3.0.0',
+    'pinned CLI 3.0.0'
   );
   const commands = pkg.contributes.commands.map((c) => c.command);
   assert.ok(commands.includes('shotverdict.applySuggestedFix'));

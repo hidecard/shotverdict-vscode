@@ -106,7 +106,7 @@
           "type": "boolean"
         },
         "shotverdict.cliVersion": {
-          "default": "2.7.0",
+          "default": "3.0.0",
           "description": "Pinned shotverdict version for the npx fallback (npx shotverdict@<version>). Never @latest.",
           "type": "string"
         }
@@ -217,7 +217,7 @@
     "vscode:prepublish": "npm run compile",
     "watch": "tsc -watch -p ./"
   },
-  "version": "0.3.0",
+  "version": "0.4.0",
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
